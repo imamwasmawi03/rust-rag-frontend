@@ -1,0 +1,24 @@
+name: rag-frontend
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_ORIGIN: ${VITE_API_ORIGIN:-/api}
+        VITE_API_URL: ${VITE_API_URL:-/api/web}
+    image: rag-frontend:latest
+    container_name: rag_frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    networks:
+      - default
+      - backend_net
+
+networks:
+  backend_net:
+    # Nama network default dari `docker compose` di ../backend_rag (name: rag-engine).
+    name: ${BACKEND_NETWORK:-rag-engine_default}
+    external: true
