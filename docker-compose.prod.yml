@@ -7,11 +7,12 @@ services:
     restart: unless-stopped
 
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
 
     networks:
-      - rag-network
+      - rag-engine_rag_net
 
 networks:
-  rag-network:
+  rag-engine_rag_net:
     external: true
+

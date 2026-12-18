@@ -22,11 +22,8 @@ import type {
 } from '../../types/dto_rag'
 import { getApiErrorMessage } from '../../utils/apiError'
 import { formatLatency } from '../../utils/format'
-import { cn } from '../../utils/cn'
 import {
   DEFAULT_PROVIDER_BASE_URL,
-  HOST_OLLAMA_BASE_URL,
-  LOCAL_OLLAMA_BASE_URL,
   SUPPORTED_DIMENSIONS,
   isSupportedDimension,
   loopbackHint,
@@ -36,11 +33,11 @@ import { useToast } from '../../hooks/useToast'
 
 const EMPTY_FORM: RagProviderConfigRequest = {
   kind: 'llm',
-  provider: 'ollama',
+  provider: 'openai_compatible',
   label: '',
-  base_url: LOCAL_OLLAMA_BASE_URL,
+  base_url: DEFAULT_PROVIDER_BASE_URL.openai_compatible,
   api_key: '',
-  model: 'llama3.1',
+  model: 'gpt-4o-mini',
   dimensions: null,
   timeout_secs: 120,
   max_retries: 2,
@@ -286,7 +283,7 @@ export default function ProvidersPage() {
           <EmptyState
             icon={<Plug className="size-5" />}
             title="Belum ada provider"
-            description="Tambahkan provider Ollama atau OpenAI-compatible untuk memakai RAG."
+            description="Tambahkan provider OpenAI-compatible untuk memakai RAG."
             action={
               <Button size="sm" onClick={openCreate}>
                 <Plus className="size-3.5" /> Tambah provider
@@ -440,7 +437,6 @@ export default function ProvidersPage() {
                 disabled={editingId !== null}
                 onChange={(event) => handleProviderChange(event.target.value)}
               >
-                <option value="ollama">ollama</option>
                 <option value="openai_compatible">openai_compatible</option>
               </Select>
             </Field>
@@ -452,7 +448,7 @@ export default function ProvidersPage() {
                 onChange={(event) =>
                   setForm({ ...form, label: event.target.value })
                 }
-                placeholder="Contoh: Ollama Lokal"
+                placeholder="Contoh: OpenAI Production"
               />
             </Field>
 
@@ -471,7 +467,7 @@ export default function ProvidersPage() {
                 list="provider-models"
                 value={form.model}
                 onChange={(event) => handleModelChange(event.target.value)}
-                placeholder="llama3.1"
+                placeholder="gpt-4o-mini"
               />
               <datalist id="provider-models">
                 {presets.map((preset) => (
@@ -495,29 +491,6 @@ export default function ProvidersPage() {
                 setForm({ ...form, base_url: event.target.value })
               }
             />
-            {form.provider === 'ollama' ? (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Cepat isi:</span>
-                {[
-                  { label: 'Docker (host.docker.internal)', value: LOCAL_OLLAMA_BASE_URL },
-                  { label: 'Native (127.0.0.1)', value: HOST_OLLAMA_BASE_URL },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setForm({ ...form, base_url: option.value })}
-                    className={cn(
-                      'rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
-                      form.base_url === option.value
-                        ? 'border-brand-200 bg-brand-50 text-brand-700'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50',
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </Field>
 
           <Field

@@ -275,11 +275,10 @@ export default function EmbeddingSpacesPage() {
                 list="embedding-providers"
                 value={form.provider}
                 onChange={(event) => handleProviderChange(event.target.value)}
-                placeholder="openai_compatible | ollama"
+                placeholder="openai_compatible"
               />
               <datalist id="embedding-providers">
                 <option value="openai_compatible" />
-                <option value="ollama" />
               </datalist>
             </Field>
 

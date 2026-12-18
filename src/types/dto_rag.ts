@@ -289,12 +289,12 @@ export interface ChatStreamErrorEvent {
 // =====================================================================
 
 export type RagProviderKind = 'llm' | 'embedding' | 'reranker'
-export type RagProviderName = 'ollama' | 'openai_compatible'
+export type RagProviderName = 'openai_compatible'
 
 export interface RagProviderConfigRequest {
   /** llm | embedding | reranker */
   kind: RagProviderKind | string
-  /** ollama | openai_compatible */
+  /** openai_compatible */
   provider: RagProviderName | string
   label?: string | null
   /** URL valid, maksimal 500 karakter. */
