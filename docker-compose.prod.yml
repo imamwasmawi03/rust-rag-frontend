@@ -1,0 +1,22 @@
+name: rag-frontend
+
+services:
+  frontend:
+    image: rag-frontend:latest
+    # Image produksi selalu berasal dari GHCR (di-pull & di-tag oleh workflow deploy).
+    # Build lokal untuk development ada di compose.yml.
+    pull_policy: never
+    container_name: rag_frontend
+    restart: unless-stopped
+    ports:
+      # Hanya bind ke loopback; publik diakses lewat reverse proxy (Nginx/Coolify) + TLS.
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    networks:
+      - default
+      - backend_net
+
+networks:
+  backend_net:
+    # Nama network default dari `docker compose` di ../rust-rag-backend (name: rag-engine).
+    name: ${BACKEND_NETWORK:-rag-engine_default}
+    external: true
