@@ -258,12 +258,16 @@ jobs:
 
             echo "==> Project directory: $DEPLOY_PATH"
 
-            cd "$DEPLOY_PATH"
+            COMPOSE_FILE="docker-compose.prod.yml"
 
-            if [ ! -f docker-compose.yml ] && [ ! -f compose.yml ]; then
-              echo "ERROR: Docker Compose file not found"
+            if [ ! -f "$COMPOSE_FILE" ]; then
+              echo "ERROR: Docker Compose file not found!"
+              echo "Available files:"
+              ls -lah "$DEPLOY_PATH"
               exit 1
             fi
+            
+            echo "==> Docker Compose found: $COMPOSE_FILE"
 
             # ------------------------------------------------
             # 2. Prepare image
