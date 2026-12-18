@@ -1,4 +1,3 @@
-
 name: Deploy Production
 
 on:
@@ -183,7 +182,7 @@ jobs:
           timeout: 30s
           command_timeout: 10m
 
-          envs: IMAGE_DIGEST,REGISTRY_TOKEN,REGISTRY_USER,ACTOR,DEPLOY_PATH,REGISTRY,IMAGE_NAME,PUBLIC_URL,FRONTEND_PORT,BACKEND_NETWORK
+          envs: IMAGE_DIGEST,FRONTEND_IMAGE,REGISTRY_TOKEN,REGISTRY_USER,ACTOR,DEPLOY_PATH,REGISTRY,IMAGE_NAME,PUBLIC_URL,FRONTEND_PORT,BACKEND_NETWORK
 
           script: |
             set -euo pipefail
@@ -230,6 +229,7 @@ jobs:
             fi
 
             IMAGE="${IMAGE}@${IMAGE_DIGEST}"
+            export FRONTEND_IMAGE="$IMAGE"
 
             echo "==> Image: $IMAGE"
 
