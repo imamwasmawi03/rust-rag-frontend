@@ -1,24 +1,10 @@
 
 name: Deploy Production
 
-# ============================================================
-# Rust RAG Frontend - Production CI/CD
-#
-# Pipeline:
-#   1. Quality       : Install, lint, build
-#   2. Build Image   : Docker Build & Push to GHCR
-#   3. Deploy        : SSH -> Pull -> Restart -> Health Check
-#
-# Production:
-#   Frontend : https://rag.trixora.id
-#   Backend  : https://api-rag.trixora.id
-# ============================================================
-
 on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -29,27 +15,19 @@ concurrency:
   group: production-deployment
   cancel-in-progress: false
 
-# ============================================================
-# GLOBAL ENVIRONMENT
-# ============================================================
-
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-
   DEPLOY_PATH: ${{ vars.PRODUCTION_PATH || '/opt/rust-rag-frontend' }}
-
   PRODUCTION_URL: ${{ vars.PRODUCTION_URL || 'https://rag.trixora.id' }}
-
   FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '8080' }}
-
   BACKEND_NETWORK: ${{ vars.BACKEND_NETWORK || 'rag-engine_default' }}
 
-# ============================================================
-# JOB 1: QUALITY CHECK
-# ============================================================
-
 jobs:
+
+  # ==========================================================
+  # JOB 1: QUALITY CHECK
+  # ==========================================================
 
   quality:
     name: CI - Lint & Build
@@ -57,7 +35,6 @@ jobs:
     timeout-minutes: 15
 
     steps:
-
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -79,23 +56,20 @@ jobs:
           VITE_API_ORIGIN: /api
           VITE_API_URL: /api/web
 
-# ============================================================
-# JOB 2: BUILD & PUSH DOCKER IMAGE
-# ============================================================
+  # ==========================================================
+  # JOB 2: BUILD & PUSH DOCKER IMAGE
+  # ==========================================================
 
   build-image:
     name: Docker Build & Push GHCR
     needs: quality
-
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     outputs:
-      image: ${{ steps.meta.outputs.tags }}
       digest: ${{ steps.build.outputs.digest }}
 
     steps:
-
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -114,7 +88,6 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-
           tags: |
             type=sha,format=long,prefix=sha-
             type=ref,event=branch
@@ -126,22 +99,18 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-
           push: true
-
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-
           build-args: |
             VITE_API_ORIGIN=/api
             VITE_API_URL=/api/web
-
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-# ============================================================
-# JOB 3: PRODUCTION DEPLOYMENT
-# ============================================================
+  # ==========================================================
+  # JOB 3: DEPLOY PRODUCTION
+  # ==========================================================
 
   deploy:
     name: Deploy Production
@@ -159,7 +128,7 @@ jobs:
     steps:
 
       # --------------------------------------------------------
-      # 1. Validate SSH Secrets
+      # 1. Validate SSH Configuration
       # --------------------------------------------------------
 
       - name: Validate SSH Configuration
@@ -167,48 +136,28 @@ jobs:
           SSH_HOST: ${{ secrets.PRODUCTION_HOST }}
           SSH_USER: ${{ secrets.PRODUCTION_USER }}
           SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
-
         run: |
           set -e
 
-          if [ -z "$SSH_HOST" ]; then
+          test -n "$SSH_HOST" || {
             echo "::error::PRODUCTION_HOST is missing"
             exit 1
-          fi
+          }
 
-          if [ -z "$SSH_USER" ]; then
+          test -n "$SSH_USER" || {
             echo "::error::PRODUCTION_USER is missing"
             exit 1
-          fi
+          }
 
-          if [ -z "$SSH_KEY" ]; then
+          test -n "$SSH_KEY" || {
             echo "::error::PRODUCTION_SSH_KEY is missing"
             exit 1
-          fi
+          }
 
-          echo "SSH configuration validated successfully"
-
-      # --------------------------------------------------------
-      # 2. Validate Deployment Variables
-      # --------------------------------------------------------
-
-      - name: Validate Deployment Configuration
-        env:
-          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
-          FRONTEND_PORT: ${{ env.FRONTEND_PORT }}
-          BACKEND_NETWORK: ${{ env.BACKEND_NETWORK }}
-
-        run: |
-          set -e
-
-          test -n "$DEPLOY_PATH"
-          test -n "$FRONTEND_PORT"
-          test -n "$BACKEND_NETWORK"
-
-          echo "Deployment configuration validated"
+          echo "SSH configuration validated"
 
       # --------------------------------------------------------
-      # 3. Deploy Through SSH
+      # 2. Deploy Through SSH
       # --------------------------------------------------------
 
       - name: Deploy to Production Server
@@ -216,30 +165,21 @@ jobs:
 
         env:
           IMAGE_DIGEST: ${{ needs.build-image.outputs.digest }}
-
           REGISTRY_TOKEN: ${{ secrets.GHCR_TOKEN }}
           REGISTRY_USER: ${{ secrets.GHCR_USERNAME }}
-
           ACTOR: ${{ github.actor }}
-
           DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
-
           PUBLIC_URL: ${{ env.PRODUCTION_URL }}
-
           FRONTEND_PORT: ${{ env.FRONTEND_PORT }}
           BACKEND_NETWORK: ${{ env.BACKEND_NETWORK }}
 
         with:
-
           host: ${{ secrets.PRODUCTION_HOST }}
           username: ${{ secrets.PRODUCTION_USER }}
-
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
-
           port: ${{ vars.PRODUCTION_SSH_PORT || '22' }}
-
           timeout: 30s
           command_timeout: 10m
 
@@ -253,25 +193,34 @@ jobs:
             echo "======================================"
 
             # ------------------------------------------------
-            # 1. Project directory
+            # 1. Validate project directory and compose file
             # ------------------------------------------------
 
-            echo "==> Project directory: $DEPLOY_PATH"
+            DEPLOY_PATH="${DEPLOY_PATH:-/opt/rust-rag-frontend}"
+            COMPOSE_FILE="${DEPLOY_PATH}/docker-compose.prod.yml"
 
-            COMPOSE_FILE="docker-compose.prod.yml"
+            echo "==> Project directory: $DEPLOY_PATH"
+            echo "==> Compose file: $COMPOSE_FILE"
+
+            if [ ! -d "$DEPLOY_PATH" ]; then
+              echo "ERROR: Project directory not found"
+              exit 1
+            fi
 
             if [ ! -f "$COMPOSE_FILE" ]; then
-              echo "ERROR: Docker Compose file not found!"
-              echo "Available files:"
+              echo "ERROR: Docker Compose file not found"
               ls -lah "$DEPLOY_PATH"
               exit 1
             fi
-            
-            echo "==> Docker Compose found: $COMPOSE_FILE"
+
+            echo "==> Docker Compose file found"
 
             # ------------------------------------------------
-            # 2. Prepare image
+            # 2. Prepare deployment variables
             # ------------------------------------------------
+
+            export FRONTEND_PORT="${FRONTEND_PORT:-8080}"
+            export BACKEND_NETWORK="${BACKEND_NETWORK:-rag-engine_default}"
 
             IMAGE="${REGISTRY}/${IMAGE_NAME}"
 
@@ -285,54 +234,49 @@ jobs:
             echo "==> Image: $IMAGE"
 
             # ------------------------------------------------
-            # 3. Export deployment variables
-            # ------------------------------------------------
-
-            export FRONTEND_PORT="${FRONTEND_PORT:-8080}"
-            export BACKEND_NETWORK="${BACKEND_NETWORK:-rag-engine_default}"
-
-            # ------------------------------------------------
-            # 4. Verify Docker
+            # 3. Verify Docker
             # ------------------------------------------------
 
             if ! docker info >/dev/null 2>&1; then
-              echo "ERROR: Docker is not running or user has no permission"
+              echo "ERROR: Docker is unavailable or permission denied"
               exit 1
             fi
+
+            docker compose version
+
+            # ------------------------------------------------
+            # 4. Validate Compose configuration
+            # ------------------------------------------------
+
+            echo "==> Validating Docker Compose"
+
+            docker compose -f "$COMPOSE_FILE" config -q
 
             # ------------------------------------------------
             # 5. Ensure backend network exists
             # ------------------------------------------------
 
             if ! docker network inspect "$BACKEND_NETWORK" >/dev/null 2>&1; then
-
               echo "==> Creating network: $BACKEND_NETWORK"
-
               docker network create "$BACKEND_NETWORK"
-
             fi
 
             # ------------------------------------------------
-            # 6. GHCR authentication (private image)
+            # 6. GHCR authentication
             # ------------------------------------------------
 
             if [ -n "${REGISTRY_TOKEN:-}" ]; then
-
               echo "==> Login to GHCR"
 
               echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" \
                 -u "${REGISTRY_USER:-$ACTOR}" \
                 --password-stdin
-
             else
-
-              echo "==> No GHCR token provided"
-              echo "==> Assuming image is public or server is already authenticated"
-
+              echo "==> Using existing GHCR authentication"
             fi
 
             # ------------------------------------------------
-            # 7. Pull latest immutable image
+            # 7. Pull immutable image
             # ------------------------------------------------
 
             echo "==> Pulling Docker image"
@@ -353,7 +297,7 @@ jobs:
 
             echo "==> Restarting frontend"
 
-            docker compose up -d \
+            docker compose -f "$COMPOSE_FILE" up -d \
               --no-deps \
               --force-recreate \
               frontend
@@ -365,34 +309,27 @@ jobs:
             echo "==> Running local health check"
 
             HEALTH_URL="http://127.0.0.1:${FRONTEND_PORT}/"
-
             HEALTH_OK=0
 
             for i in $(seq 1 20); do
-
               if curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null; then
-
                 HEALTH_OK=1
                 break
-
               fi
 
               echo "Waiting for frontend... ($i/20)"
-
               sleep 3
-
             done
 
             if [ "$HEALTH_OK" -ne 1 ]; then
-
               echo "ERROR: Local health check failed"
 
-              docker compose ps
+              docker compose -f "$COMPOSE_FILE" ps
 
-              docker compose logs --tail=100 frontend >&2
+              docker compose -f "$COMPOSE_FILE" logs \
+                --tail=100 frontend >&2
 
               exit 1
-
             fi
 
             echo "==> Local health check successful"
@@ -406,28 +343,22 @@ jobs:
             PUBLIC_OK=0
 
             for i in $(seq 1 10); do
-
               if curl -fsS --max-time 10 "$PUBLIC_URL" >/dev/null; then
-
                 PUBLIC_OK=1
                 break
-
               fi
 
               echo "Waiting for public domain... ($i/10)"
-
               sleep 3
-
             done
 
             if [ "$PUBLIC_OK" -ne 1 ]; then
-
               echo "ERROR: Public health check failed"
 
-              docker compose logs --tail=100 frontend >&2
+              docker compose -f "$COMPOSE_FILE" logs \
+                --tail=100 frontend >&2
 
               exit 1
-
             fi
 
             echo "==> Public health check successful"
@@ -438,7 +369,7 @@ jobs:
 
             echo "==> Container status"
 
-            docker compose ps frontend
+            docker compose -f "$COMPOSE_FILE" ps frontend
 
             # ------------------------------------------------
             # 13. Cleanup
