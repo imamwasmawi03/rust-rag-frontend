@@ -1,0 +1,220 @@
+name: Deploy Production
+
+# CI/CD untuk rust-rag-frontend:
+#   1. quality : install dependency, lint, type-check + build (Vite)
+#   2. image   : build & push image ke GitHub Container Registry (GHCR)
+#   3. deploy  : SSH ke server produksi -> pull image -> restart container -> health check
+#
+# Domain produksi:
+#   Frontend : https://rag.trixora.id
+#   Backend  : https://api-rag.trixora.id
+#
+# Repository Variables (Settings > Variables):
+#   PRODUCTION_PATH        - folder project di server (default: /opt/rust-rag-frontend)
+#   PRODUCTION_URL         - URL publik frontend (default: https://rag.trixora.id)
+#   PRODUCTION_SSH_PORT    - port SSH server (default: 22)
+#   FRONTEND_PORT          - port host container frontend (default: 8080)
+#   BACKEND_NETWORK        - nama docker network backend (default: rag-engine_default)
+#
+# Repository Secrets (Settings > Secrets):
+#   PRODUCTION_HOST, PRODUCTION_USER, PRODUCTION_SSH_KEY
+#   GHCR_USERNAME, GHCR_TOKEN (opsional; dibutuhkan bila server harus login ke GHCR)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  # Direktori project di server produksi (berisi compose.yml).
+  DEPLOY_PATH: ${{ vars.PRODUCTION_PATH || '/opt/rust-rag-frontend' }}
+  # Domain publik produksi (dipakai untuk tampilan environment & health check).
+  PRODUCTION_URL: ${{ vars.PRODUCTION_URL || 'https://rag.trixora.id' }}
+  FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '8080' }}
+  BACKEND_NETWORK: ${{ vars.BACKEND_NETWORK || 'rag-engine_default' }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. CI: lint, type-check, dan build
+  # ---------------------------------------------------------------------------
+  quality:
+    name: CI - Lint & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build (type-check + Vite build)
+        run: npm run build
+        env:
+          # Build memakai same-origin: nginx frontend mem-proxy /api ke backend.
+          VITE_API_ORIGIN: /api
+          VITE_API_URL: /api/web
+
+  # ---------------------------------------------------------------------------
+  # 2. Build & push Docker image ke GHCR
+  # ---------------------------------------------------------------------------
+  build-image:
+    name: Build & Push Image
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long,prefix=sha-
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VITE_API_ORIGIN=/api
+            VITE_API_URL=/api/web
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy ke server produksi via SSH
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy Production
+    needs: [quality, build-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ env.PRODUCTION_URL }}
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1
+        env:
+          IMAGE_DIGEST: ${{ needs.build-image.outputs.digest }}
+          REGISTRY_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          REGISTRY_USER: ${{ secrets.GHCR_USERNAME }}
+          ACTOR: ${{ github.actor }}
+          PUBLIC_URL: ${{ env.PRODUCTION_URL }}
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_USER }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          port: ${{ vars.PRODUCTION_SSH_PORT || 22 }}
+          command_timeout: 10m
+          script_stop: true
+          envs: IMAGE_DIGEST,REGISTRY_TOKEN,REGISTRY_USER,ACTOR,DEPLOY_PATH,REGISTRY,IMAGE_NAME,PUBLIC_URL,FRONTEND_PORT,BACKEND_NETWORK
+          script: |
+            set -euo pipefail
+            cd "$DEPLOY_PATH"
+
+            IMAGE="${REGISTRY}/${IMAGE_NAME}"
+            if [ -n "${IMAGE_DIGEST:-}" ]; then
+              IMAGE="${IMAGE}@${IMAGE_DIGEST}"
+            fi
+
+            export FRONTEND_PORT="${FRONTEND_PORT:-8080}"
+            export BACKEND_NETWORK="${BACKEND_NETWORK:-rag-engine_default}"
+
+            # Pastikan docker network backend tersedia sebelum container dijalankan.
+            if ! docker network inspect "$BACKEND_NETWORK" >/dev/null 2>&1; then
+              echo "==> Membuat docker network: $BACKEND_NETWORK"
+              docker network create "$BACKEND_NETWORK"
+            fi
+
+            if [ -n "${REGISTRY_TOKEN:-}" ]; then
+              echo "==> Login ke registry"
+              echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "${REGISTRY_USER:-$ACTOR}" --password-stdin
+            fi
+
+            echo "==> Pull image: $IMAGE"
+            docker pull "$IMAGE"
+
+            echo "==> Tandai image untuk docker compose"
+            docker tag "$IMAGE" rag-frontend:latest
+
+            echo "==> Restart aplikasi"
+            docker compose up -d --no-deps --force-recreate frontend
+
+            echo "==> Menunggu health check"
+            HEALTH_URL="http://127.0.0.1:${FRONTEND_PORT}/"
+            ok=0
+            for i in $(seq 1 20); do
+              if curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null; then
+                ok=1
+                break
+              fi
+              sleep 3
+            done
+
+            if [ "$ok" -ne 1 ]; then
+              echo "Health check lokal gagal, menampilkan log terakhir:" >&2
+              docker compose logs --tail=100 frontend >&2
+              exit 1
+            fi
+            echo "Health check lokal OK ($HEALTH_URL)"
+
+            echo "==> Verifikasi domain publik: $PUBLIC_URL"
+            public_ok=0
+            for i in $(seq 1 10); do
+              if curl -fsS --max-time 5 "$PUBLIC_URL" >/dev/null; then
+                public_ok=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$public_ok" -ne 1 ]; then
+              echo "Health check publik gagal: $PUBLIC_URL (cek DNS/reverse proxy TLS)" >&2
+              exit 1
+            fi
+            echo "Health check publik OK"
+
+            docker image prune -f >/dev/null 2>&1 || true
